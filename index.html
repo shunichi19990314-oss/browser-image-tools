@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Browser Image Tools — Convert, Resize &amp; Compress Images Locally</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 0 16px 48px; background: #f4f6f8; color: #1c2333; }
+  @media (prefers-color-scheme: dark) { body { background: #12151c; color: #e6e9ef; } }
+  header { max-width: 960px; margin: 0 auto; padding: 28px 0 8px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  header p { margin: 4px 0; color: #5a6478; }
+  @media (prefers-color-scheme: dark) { header p { color: #9aa3b5; } }
+  main { max-width: 960px; margin: 0 auto; }
+  .drop { border: 2px dashed #8a94a6; border-radius: 12px; padding: 36px 16px; text-align: center; cursor: pointer; background: #fff; }
+  @media (prefers-color-scheme: dark) { .drop { background: #1b1f2a; } }
+  .drop.over { border-color: #2563eb; background: #eaf1fe; }
+  @media (prefers-color-scheme: dark) { .drop.over { background: #1d2b45; } }
+  .drop input { display: none; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 20px 0; padding: 16px; background: #fff; border-radius: 12px; }
+  @media (prefers-color-scheme: dark) { .toolbar { background: #1b1f2a; } }
+  .toolbar label { display: flex; flex-direction: column; font-size: .8rem; gap: 4px; color: #5a6478; }
+  @media (prefers-color-scheme: dark) { .toolbar label { color: #9aa3b5; } }
+  .toolbar select, .toolbar input[type=number] { padding: 6px 8px; border: 1px solid #c6cdd8; border-radius: 6px; font: inherit; color: inherit; background: inherit; }
+  button { padding: 8px 16px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.secondary { background: #e2e8f0; color: #1c2333; }
+  @media (prefers-color-scheme: dark) { button.secondary { background: #2a3040; color: #e6e9ef; } }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 12px; }
+  @media (prefers-color-scheme: dark) { .card { background: #1b1f2a; } }
+  .card img { width: 100%; max-height: 180px; object-fit: contain; border-radius: 8px; background: repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%) 0 0 / 16px 16px; }
+  @media (prefers-color-scheme: dark) { .card img { background: repeating-conic-gradient(#333 0% 25%, #222 0% 50%) 0 0 / 16px 16px; } }
+  .card .name { font-weight: 600; margin: 8px 0 2px; word-break: break-all; }
+  .card .meta { font-size: .82rem; color: #5a6478; margin: 2px 0 8px; }
+  @media (prefers-color-scheme: dark) { .card .meta { color: #9aa3b5; } }
+  .card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .card select, .card input[type=number] { padding: 5px 6px; border: 1px solid #c6cdd8; border-radius: 6px; font: inherit; color: inherit; background: inherit; width: 84px; }
+  .card input[type=range] { flex: 1; min-width: 90px; }
+  .empty { text-align: center; color: #5a6478; padding: 24px 0; }
+  footer { max-width: 960px; margin: 32px auto 0; font-size: .85rem; color: #5a6478; }
+  @media (prefers-color-scheme: dark) { footer { color: #9aa3b5; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🖼️ Browser Image Tools</h1>
+  <p>Convert, resize &amp; compress images — 100% in your browser. Files never leave your device.</p>
+</header>
+<main>
+  <label class="drop" id="drop">
+    <strong>Drop images here</strong> or click to choose files
+    <input type="file" id="fileInput" accept="image/*" multiple>
+  </label>
+
+  <div class="toolbar">
+    <label>Format for all
+      <select id="globalFormat">
+        <option value="keep">Keep original</option>
+        <option value="image/png">PNG</option>
+        <option value="image/jpeg">JPEG</option>
+        <option value="image/webp">WebP</option>
+      </select>
+    </label>
+    <label>Max width (px, 0 = keep)
+      <input type="number" id="globalWidth" min="0" value="0">
+    </label>
+    <label>Quality
+      <input type="range" id="globalQuality" min="10" max="100" value="85">
+      <span id="qualityLabel">85%</span>
+    </label>
+    <button id="applyAll">Apply to all</button>
+    <button id="downloadAll" disabled>Download all</button>
+    <button id="clearAll" class="secondary" disabled>Clear</button>
+  </div>
+
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="empty">No images yet. Add PNG, JPEG, WebP, GIF or BMP files above.</p>
+</main>
+<footer>
+  <p>How it works: images are decoded and re-encoded with the Canvas API, so re-encoding also strips EXIF metadata. Animated GIFs are converted to a static frame. Works offline — just open <code>index.html</code>.</p>
+</footer>
+
+<script>
+"use strict";
+const state = []; // {id, file, img, url, format, width, quality, outUrl, outSize, outName}
+let nextId = 1;
+
+const $ = (id) => document.getElementById(id);
+const drop = $("drop"), fileInput = $("fileInput"), grid = $("grid"), empty = $("empty");
+
+function fmtBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(2) + " MB";
+}
+function extFor(mime) {
+  return { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" }[mime] || "png";
+}
+function baseName(name) { return name.replace(/\.[^.]+$/, ""); }
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve({ img, url });
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Cannot decode " + file.name)); };
+    img.src = url;
+  });
+}
+
+async function addFiles(files) {
+  for (const file of files) {
+    if (!file.type.startsWith("image/")) continue;
+    try {
+      const { img, url } = await loadImage(file);
+      state.push({
+        id: nextId++, file, img, url,
+        format: "keep", width: 0,
+        quality: parseInt($("globalQuality").value, 10) / 100,
+        outUrl: null, outSize: null, outName: null,
+      });
+    } catch (e) { alert(e.message); }
+  }
+  render();
+}
+
+function process(item) {
+  const mime = item.format === "keep" ? item.file.type : item.format;
+  const targetMime = mime === "image/gif" || mime === "image/bmp" ? "image/png" : mime;
+  let w = item.img.naturalWidth, h = item.img.naturalHeight;
+  if (item.width > 0 && item.width < w) { h = Math.round(h * item.width / w); w = item.width; }
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (targetMime === "image/jpeg") { ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); }
+  ctx.drawImage(item.img, 0, 0, w, h);
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => {
+      if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+      item.outUrl = URL.createObjectURL(blob);
+      item.outSize = blob.size;
+      item.outName = baseName(item.file.name) + "." + extFor(targetMime);
+      resolve();
+    }, targetMime, targetMime === "image/png" ? undefined : item.quality);
+  });
+}
+
+async function render() {
+  empty.style.display = state.length ? "none" : "block";
+  $("downloadAll").disabled = !state.length;
+  $("clearAll").disabled = !state.length;
+  grid.innerHTML = "";
+  for (const item of state) {
+    await process(item);
+    const card = document.createElement("div");
+    card.className = "card";
+    const saved = item.outSize < item.file.size
+      ? ` · <span style="color:#15803d">−${Math.round((1 - item.outSize / item.file.size) * 100)}%</span>` : "";
+    card.innerHTML = `
+      <img src="${item.url}" alt="">
+      <div class="name"></div>
+      <div class="meta">${item.img.naturalWidth}×${item.img.naturalHeight} · ${fmtBytes(item.file.size)} → ${fmtBytes(item.outSize)}${saved}</div>
+      <div class="row">
+        <select data-f="format">
+          <option value="keep"${item.format === "keep" ? " selected" : ""}>Keep format</option>
+          <option value="image/png"${item.format === "image/png" ? " selected" : ""}>PNG</option>
+          <option value="image/jpeg"${item.format === "image/jpeg" ? " selected" : ""}>JPEG</option>
+          <option value="image/webp"${item.format === "image/webp" ? " selected" : ""}>WebP</option>
+        </select>
+        <input type="number" data-f="width" min="0" value="${item.width}" title="Max width in px (0 = keep)" placeholder="width">
+        <input type="range" data-f="quality" min="10" max="100" value="${Math.round(item.quality * 100)}" title="Quality">
+        <button data-act="download">Download</button>
+        <button data-act="remove" class="secondary">✕</button>
+      </div>`;
+    card.querySelector(".name").textContent = item.file.name;
+    card.querySelector("[data-f=format]").addEventListener("change", async (e) => { item.format = e.target.value; await render(); });
+    card.querySelector("[data-f=width]").addEventListener("change", async (e) => { item.width = Math.max(0, parseInt(e.target.value, 10) || 0); await render(); });
+    card.querySelector("[data-f=quality]").addEventListener("input", async (e) => { item.quality = parseInt(e.target.value, 10) / 100; await render(); });
+    card.querySelector("[data-act=download]").addEventListener("click", () => download(item));
+    card.querySelector("[data-act=remove]").addEventListener("click", () => {
+      const i = state.indexOf(item);
+      URL.revokeObjectURL(item.url);
+      if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+      state.splice(i, 1); render();
+    });
+    grid.appendChild(card);
+  }
+}
+
+function download(item) {
+  const a = document.createElement("a");
+  a.href = item.outUrl; a.download = item.outName; a.click();
+}
+
+drop.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => { addFiles(fileInput.files); fileInput.value = ""; });
+["dragover", "dragenter"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+drop.addEventListener("paste", (e) => addFiles([...e.clipboardData.files]));
+document.addEventListener("paste", (e) => { if (e.clipboardData.files.length) addFiles(e.clipboardData.files); });
+
+$("globalQuality").addEventListener("input", (e) => { $("qualityLabel").textContent = e.target.value + "%"; });
+$("applyAll").addEventListener("click", async () => {
+  const fmt = $("globalFormat").value;
+  const w = Math.max(0, parseInt($("globalWidth").value, 10) || 0);
+  const q = parseInt($("globalQuality").value, 10) / 100;
+  for (const item of state) { item.format = fmt; item.width = w; item.quality = q; }
+  await render();
+});
+$("downloadAll").addEventListener("click", () => {
+  state.forEach((item, i) => setTimeout(() => download(item), i * 300));
+});
+$("clearAll").addEventListener("click", () => {
+  for (const item of state) { URL.revokeObjectURL(item.url); if (item.outUrl) URL.revokeObjectURL(item.outUrl); }
+  state.length = 0; render();
+});
+</script>
+</body>
+</html>
